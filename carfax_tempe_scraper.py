@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-Carfax Helix API Scraper
-Uses the discovered helix.carfax.com API endpoint to scrape all pages
+Carfax Tempe Area Scraper
+Searches for cars within 200 miles of Tempe, Arizona
+Allows user to select make and model
 """
 
 import requests
 import json
 import time
+import os
 from datetime import datetime
-from urllib.parse import urlparse, parse_qs, urlencode
 
-class CarfaxHelixScraper:
-    def __init__(self):
+class CarfaxTempeScraper:
+    def __init__(self, config_file="config.json"):
         self.session = requests.Session()
         # Headers based on the discovered API
         self.session.headers.update({
@@ -30,41 +31,62 @@ class CarfaxHelixScraper:
         })
         self.cars_data = []
         self.api_base_url = "https://helix.carfax.com/search/v2/vehicles"
-    
-    def extract_search_params_from_url(self, url):
-        """Extract search parameters from the Carfax URL"""
-        # Example: https://www.carfax.com/Used-Acura-ADX_w10920
-        parsed = urlparse(url)
-        path_parts = parsed.path.strip('/').split('/')
         
-        if len(path_parts) >= 1:
-            # Handle different URL formats
-            if path_parts[0].startswith('Used-'):
-                make_model = path_parts[0][5:]  # Remove 'Used-' prefix
-            elif len(path_parts) >= 2 and path_parts[0] == 'Used':
-                make_model = path_parts[1]
+        # Load configuration
+        self.config = self.load_config(config_file)
+        self.tempe_zip = self.config['location_config']['zip_code']
+        self.search_radius = self.config['location_config']['radius_miles']
+    
+    def load_config(self, config_file):
+        """Load configuration from JSON file"""
+        try:
+            if os.path.exists(config_file):
+                with open(config_file, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                print(f"Configuration loaded from {config_file}")
+                return config
             else:
-                make_model = path_parts[0]
-            
-            # Split make and model
-            parts = make_model.split('-', 1)
-            if len(parts) >= 2:
-                make = parts[0]
-                model = parts[1].split('_')[0]  # Remove suffix like "_w10920"
-                return {
-                    'make': make,
-                    'model': model,
-                    'vehicleCondition': 'USED'
-                }
-        
-        return {}
+                print(f"Config file {config_file} not found. Using default configuration.")
+                return self.get_default_config()
+        except Exception as e:
+            print(f"Error loading config file: {e}. Using default configuration.")
+            return self.get_default_config()
     
-    def build_api_params(self, search_params, page=1, rows=24):
-        """Build API parameters based on the discovered endpoint"""
-        # Default parameters based on the discovered URL
+    def get_default_config(self):
+        """Return default configuration if config file is not available"""
+        return {
+            "search_config": {
+                "make": "Honda",
+                "model": "Civic",
+                "max_pages": 10,
+                "rows_per_page": 24
+            },
+            "location_config": {
+                "zip_code": "85281",
+                "city": "Tempe",
+                "state": "AZ",
+                "radius_miles": 200
+            },
+            "output_config": {
+                "save_to_json": True,
+                "filename": "carfax_search_results.json"
+            },
+            "scraping_config": {
+                "delay_between_requests": 2,
+                "timeout_seconds": 10,
+                "max_retries": 3
+            }
+        }
+    
+    
+    def build_api_params(self, make, model, page=1, rows=None):
+        """Build API parameters for Tempe area search"""
+        if rows is None:
+            rows = self.config['search_config']['rows_per_page']
+            
         params = {
-            'zip': '85281',  # Default zip, can be overridden
-            'radius': 3000,
+            'zip': self.tempe_zip,
+            'radius': self.search_radius,
             'sort': 'BEST',
             'certified': 'false',
             'vehicleCondition': 'USED',
@@ -73,15 +95,13 @@ class CarfaxHelixScraper:
             'page': page,
             'dynamicRadius': 'false',
             'fetchImageLimit': 6,
-            'tpPositions': '1,2,3'
+            'tpPositions': '1,2,3',
+            'make': make,
+            'model': model
         }
         
-        # Add search parameters
-        params.update(search_params)
-        
-        # Add urlInfo if we have make and model
-        if 'make' in search_params and 'model' in search_params:
-            params['urlInfo'] = f"{search_params['make']}-{search_params['model']}_w10920"
+        # Add urlInfo for the search
+        params['urlInfo'] = f"{make}-{model}_w10920"
         
         return params
     
@@ -218,24 +238,19 @@ class CarfaxHelixScraper:
         
         return mileage_str
     
-    def scrape_page(self, search_params, page=1, rows=24):
+    def scrape_page(self, make, model, page=1, rows=None):
         """Scrape a single page from the API"""
         try:
-            params = self.build_api_params(search_params, page, rows)
+            if rows is None:
+                rows = self.config['search_config']['rows_per_page']
+            params = self.build_api_params(make, model, page, rows)
             
-            print(f"Fetching page {page} with {rows} results...")
-            print(f"API URL: {self.api_base_url}")
-            print(f"Parameters: {params}")
+            print(f"Fetching page {page} for {make} {model}...")
             
-            response = self.session.get(self.api_base_url, params=params, timeout=10)
-            
-            print(f"Response status: {response.status_code}")
+            timeout = self.config['scraping_config']['timeout_seconds']
+            response = self.session.get(self.api_base_url, params=params, timeout=timeout)
             
             if response.status_code == 200:
-                print(f"Response headers: {dict(response.headers)}")
-                
-                # The requests library should handle gzip decompression automatically
-                # But let's try to get the raw content first
                 try:
                     # Try to get JSON directly
                     data = response.json()
@@ -247,16 +262,12 @@ class CarfaxHelixScraper:
                     
                     # Try manual decompression - check for Brotli compression
                     content_encoding = response.headers.get('content-encoding', '')
-                    print(f"Content encoding: {content_encoding}")
                     
                     if content_encoding == 'br':
                         # Brotli compression
                         try:
                             import brotli
                             content = brotli.decompress(response.content).decode('utf-8')
-                            print(f"Brotli decompressed content length: {len(content)}")
-                            print(f"Content preview: {content[:200]}...")
-                            
                             data = json.loads(content)
                             cars = self.extract_cars_from_response(data)
                             print(f"Found {len(cars)} cars on page {page}")
@@ -272,9 +283,6 @@ class CarfaxHelixScraper:
                         import gzip
                         try:
                             content = gzip.decompress(response.content).decode('utf-8')
-                            print(f"Gzip decompressed content length: {len(content)}")
-                            print(f"Content preview: {content[:200]}...")
-                            
                             data = json.loads(content)
                             cars = self.extract_cars_from_response(data)
                             print(f"Found {len(cars)} cars on page {page}")
@@ -284,7 +292,6 @@ class CarfaxHelixScraper:
                             return [], None
                     else:
                         print(f"Unknown compression: {content_encoding}")
-                        print(f"Raw response bytes: {response.content[:100]}")
                         return [], None
             else:
                 print(f"Error: {response.status_code} - {response.text[:500]}")
@@ -300,15 +307,20 @@ class CarfaxHelixScraper:
             print(f"Unexpected error: {e}")
             return [], None
     
-    def scrape_all_pages(self, search_params, max_pages=50, rows=24):
+    def scrape_all_pages(self, make, model, max_pages=None, rows=None):
         """Scrape all pages of results"""
+        if max_pages is None:
+            max_pages = self.config['search_config']['max_pages']
+        if rows is None:
+            rows = self.config['search_config']['rows_per_page']
+            
         all_cars = []
         page = 1
         
         while page <= max_pages:
             print(f"\n--- Page {page} ---")
             
-            cars, response_data = self.scrape_page(search_params, page, rows)
+            cars, response_data = self.scrape_page(make, model, page, rows)
             
             if not cars:
                 print(f"No cars found on page {page}, stopping...")
@@ -338,35 +350,61 @@ class CarfaxHelixScraper:
             page += 1
             
             # Be respectful - add delay between requests
-            time.sleep(2)
+            delay = self.config['scraping_config']['delay_between_requests']
+            time.sleep(delay)
         
         return all_cars
     
-    def save_to_json(self, cars_data, filename='carfax_helix_cars_data.json'):
+    def save_to_json(self, cars_data, make, model):
         """Save car data to JSON file"""
+        if not self.config['output_config']['save_to_json']:
+            print("Saving to JSON is disabled in configuration")
+            return None
+            
+        # Use filename from config (single file that gets replaced each time)
+        filename = self.config['output_config']['filename']
+            
         try:
             with open(filename, 'w', encoding='utf-8') as f:
                 json.dump(cars_data, f, indent=2, ensure_ascii=False)
             print(f"Data saved to {filename}")
+            return filename
         except Exception as e:
             print(f"Error saving to JSON: {e}")
+            return None
     
-    def run(self, url, max_pages=50, rows=24):
+    def get_config_search_params(self):
+        """Get make and model from configuration"""
+        search_config = self.config['search_config']
+        make = search_config.get('make', '').strip()
+        model = search_config.get('model', '').strip()
+        return make, model
+    
+    def run(self, make=None, model=None, max_pages=None, rows=None):
         """Main method to run the scraper"""
-        print("Starting Carfax Helix API Scraper...")
-        print(f"Target URL: {url}")
+        city = self.config['location_config']['city']
+        state = self.config['location_config']['state']
+        zip_code = self.config['location_config']['zip_code']
+        
+        print("Starting Carfax Tempe Area Scraper...")
+        print(f"Search radius: {self.search_radius} miles from {city}, {state} ({zip_code})")
         print("-" * 60)
         
-        # Extract search parameters
-        search_params = self.extract_search_params_from_url(url)
-        print(f"Extracted search parameters: {search_params}")
-        
-        if not search_params:
-            print("Could not extract search parameters from URL")
+        # Get make and model from config
+        config_make, config_model = self.get_config_search_params()
+        if config_make and config_model:
+            make, model = config_make, config_model
+            print(f"Using configuration: {make} {model}")
+        else:
+            print("No make/model found in configuration. Exiting.")
             return []
         
+        print(f"Searching for: {make} {model}")
+        print(f"Location: Within {self.search_radius} miles of {city}, {state}")
+        print("-" * 60)
+        
         # Scrape all pages
-        all_cars = self.scrape_all_pages(search_params, max_pages, rows)
+        all_cars = self.scrape_all_pages(make, model, max_pages, rows)
         
         # Remove duplicates based on VIN
         unique_cars = []
@@ -381,29 +419,30 @@ class CarfaxHelixScraper:
         print(f"Total cars found: {len(unique_cars)}")
         
         # Save to JSON file
-        self.save_to_json(unique_cars)
+        filename = self.save_to_json(unique_cars, make, model)
         
         # Display summary
         print(f"\nCars Data Summary:")
-        for i, car in enumerate(unique_cars[:5], 1):
-            print(f"{i}. {car['year']} {car['make']} {car['model']} {car['trim']} - {car['price']} - {car['mileage']} - {car['location']}")
+        for i, car in enumerate(unique_cars[:10], 1):
+            distance = car.get('distance_to_dealer', 'N/A')
+            print(f"{i}. {car['year']} {car['make']} {car['model']} {car['trim']} - {car['price']} - {car['mileage']} - {car['location']} ({distance} miles)")
         
-        if len(unique_cars) > 5:
-            print(f"... and {len(unique_cars) - 5} more cars")
+        if len(unique_cars) > 10:
+            print(f"... and {len(unique_cars) - 10} more cars")
+        
+        if filename:
+            print(f"\nAll cars data has been saved to '{filename}'")
         
         return unique_cars
 
 def main():
-    # Target URL
-    url = "https://www.carfax.com/Used-Acura-ADX_w10920"
+    # Create scraper instance (loads config.json automatically)
+    scraper = CarfaxTempeScraper()
     
-    # Create scraper instance and run
-    scraper = CarfaxHelixScraper()
-    cars_data = scraper.run(url, max_pages=10, rows=24)  # Adjust max_pages as needed
+    # Run with configuration settings
+    cars_data = scraper.run()
     
-    # Additional console output
-    print(f"\nAll cars data has been saved to 'carfax_helix_cars_data.json'")
-    print(f"Total cars scraped: {len(cars_data)}")
+    print(f"\nTotal cars scraped: {len(cars_data)}")
 
 if __name__ == "__main__":
     main()

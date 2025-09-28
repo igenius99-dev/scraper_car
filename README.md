@@ -1,6 +1,6 @@
-# Carfax Car Scraper
+# Carfax Tempe Area Scraper
 
-A working scraper that gets all cars from all pages on Carfax using their API.
+A simple scraper that searches for cars within 200 miles of Tempe, Arizona using the Carfax API.
 
 ## Quick Start
 
@@ -10,37 +10,71 @@ A working scraper that gets all cars from all pages on Carfax using their API.
    pip install -r requirements.txt
    ```
 
-2. **Run the scraper:**
+2. **Edit the configuration file:**
 
-   ```bash
-   python carfax_helix_scraper.py
+   Edit `config.json` to set your desired make and model:
+
+   ```json
+   {
+     "search_config": {
+       "make": "Honda",
+       "model": "Civic",
+       "max_pages": 10,
+       "rows_per_page": 24
+     },
+     "location_config": {
+       "zip_code": "85281",
+       "city": "Tempe",
+       "state": "AZ",
+       "radius_miles": 200
+     },
+     "output_config": {
+       "save_to_json": true,
+       "filename": "carfax_search_results.json"
+     }
+   }
    ```
 
-3. **Results:**
-   - Data saved to `carfax_helix_cars_data.json`
-   - Scrapes all available pages automatically
-   - Extracts comprehensive car information
+3. **Run the scraper:**
+   ```bash
+   python carfax_tempe_scraper.py
+   ```
+
+## Results
+
+- Data saved to `carfax_search_results.json` (single file, replaced with each search)
+- Searches within 200 miles of Tempe, AZ (85281)
+- Shows distance from Tempe for each car
+- Extracts comprehensive car information
+
+## Configuration
+
+### `search_config`
+
+- `make`: Car manufacturer (e.g., "Honda")
+- `model`: Car model (e.g., "Civic")
+- `max_pages`: Maximum pages to scrape
+- `rows_per_page`: Results per page
+
+### `location_config`
+
+- `zip_code`: Search center zip code
+- `city`: City name
+- `state`: State abbreviation
+- `radius_miles`: Search radius in miles
+
+### `output_config`
+
+- `save_to_json`: Whether to save results
+- `filename`: Output filename (single file, replaced with each search)
 
 ## Files
 
-- `carfax_helix_scraper.py` - The working scraper
-- `carfax_helix_cars_data.json` - Scraped data output
+- `carfax_tempe_scraper.py` - Main scraper script
+- `config.json` - Configuration file
+- `carfax_search_results.json` - Output file (created after running)
 - `requirements.txt` - Dependencies
 
-## How It Works
+## Usage
 
-Uses the discovered Carfax API endpoint:
-
-```
-https://helix.carfax.com/search/v2/vehicles
-```
-
-Automatically handles pagination by incrementing the `page` parameter until no more results are found.
-
-## Customization
-
-Edit the URL in `main()` function to scrape different car makes/models:
-
-```python
-url = "https://www.carfax.com/Used-Acura-ADX_w10920"  # Change this
-```
+Simply edit the `make` and `model` in `config.json` and run the scraper. Each search replaces the previous results in the same JSON file.
